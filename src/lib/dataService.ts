@@ -1227,7 +1227,8 @@ function pickRegisteredAtFromRaw(row: any): string {
     row['등록일'] ??
     row['접수일'] ??
     row.date ??
-    row._parsed_date
+    row._parsed_date,
+    true
   )
 }
 
