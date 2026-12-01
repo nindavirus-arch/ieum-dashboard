@@ -31,6 +31,7 @@ const MANAGEMENT_CACHE_TTL_MS = 60_000
 const MANAGEMENT_SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60_000
 const MANAGEMENT_SNAPSHOT_DB = 'ieum-management-cache-v1'
 const MANAGEMENT_SNAPSHOT_STORE = 'snapshots'
+const MANAGEMENT_DERIVED_SNAPSHOT_VERSION = 2
 const managementCache = new Map<ManagementDataType, { expires: number; data?: any[]; promise?: Promise<any[]> }>()
 let managementSyncPromise: Promise<void> | null = null
 let managementSyncedAt = 0
@@ -48,6 +49,11 @@ type PersistedManagementSnapshot = {
   type: ManagementSnapshotKey
   savedAt: number
   data: any[]
+  schemaVersion?: number
+}
+
+function isDerivedManagementSnapshot(type: ManagementSnapshotKey) {
+  return String(type).startsWith('derived:')
 }
 
 function openManagementSnapshotDb(): Promise<IDBDatabase | null> {
@@ -76,7 +82,12 @@ async function readManagementSnapshot(type: ManagementSnapshotKey): Promise<Pers
       const request = db.transaction(MANAGEMENT_SNAPSHOT_STORE, 'readonly').objectStore(MANAGEMENT_SNAPSHOT_STORE).get(type)
       request.onsuccess = () => {
         const snapshot = request.result as PersistedManagementSnapshot | undefined
-        if (!snapshot || !Array.isArray(snapshot.data) || Date.now() - Number(snapshot.savedAt || 0) > MANAGEMENT_SNAPSHOT_MAX_AGE_MS) {
+        if (
+          !snapshot ||
+          !Array.isArray(snapshot.data) ||
+          Date.now() - Number(snapshot.savedAt || 0) > MANAGEMENT_SNAPSHOT_MAX_AGE_MS ||
+          (isDerivedManagementSnapshot(type) && snapshot.schemaVersion !== MANAGEMENT_DERIVED_SNAPSHOT_VERSION)
+        ) {
           resolve(null)
           return
         }
@@ -95,7 +106,12 @@ async function writeManagementSnapshot(type: ManagementSnapshotKey, data: any[])
     if (!db) return
     await new Promise<void>(resolve => {
       const transaction = db.transaction(MANAGEMENT_SNAPSHOT_STORE, 'readwrite')
-      transaction.objectStore(MANAGEMENT_SNAPSHOT_STORE).put({ type, savedAt: Date.now(), data } satisfies PersistedManagementSnapshot)
+      transaction.objectStore(MANAGEMENT_SNAPSHOT_STORE).put({
+        type,
+        savedAt: Date.now(),
+        data,
+        schemaVersion: isDerivedManagementSnapshot(type) ? MANAGEMENT_DERIVED_SNAPSHOT_VERSION : undefined,
+      } satisfies PersistedManagementSnapshot)
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => resolve()
       transaction.onabort = () => resolve()
