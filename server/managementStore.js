@@ -194,6 +194,41 @@ async function listSyncStates() {
   return getDb()`SELECT * FROM management_sync_state_prod ORDER BY endpoint`
 }
 
+async function readSalesReportRows(from, to) {
+  const sql = getDb()
+  return sql.begin('isolation level repeatable read read only', async tx => {
+    const states = await tx`
+      SELECT endpoint, last_success_at, last_error
+      FROM management_sync_state_prod
+      WHERE endpoint IN ('consultings', 'projects')
+    `
+    const consultings = await tx`
+      SELECT record_key, payload
+      FROM management_api_records_prod
+      WHERE endpoint = 'consultings'
+        AND (
+          source_registered_at >= (${from}::date::timestamp AT TIME ZONE 'Asia/Seoul')
+          AND source_registered_at < ((${to}::date + 1)::timestamp AT TIME ZONE 'Asia/Seoul')
+          OR COALESCE(NULLIF(payload->>'assignedAt', ''), NULLIF(payload->>'assignmentDate', ''),
+                      NULLIF(payload->>'assignedDate', ''), NULLIF(payload->>'assignmentAt', ''),
+                      NULLIF(payload->>'assignmentDatetime', ''), NULLIF(payload->>'salesAssignedAt', ''),
+                      NULLIF(payload->>'배정일시', ''), NULLIF(payload->>'배정일', ''))
+            BETWEEN (${from}::date - 1)::text AND (${to}::date + 2)::text
+        )
+    `
+    const projects = await tx`
+      SELECT p.record_key, p.payload, c.payload->>'salesOwner' AS consulting_owner
+      FROM management_api_records_prod p
+      LEFT JOIN management_api_records_prod c
+        ON c.endpoint = 'consultings' AND c.record_key = p.payload->>'consultingNumber'
+      WHERE p.endpoint = 'projects'
+        AND p.source_registered_at >= (${from}::date::timestamp AT TIME ZONE 'Asia/Seoul')
+        AND p.source_registered_at < ((${to}::date + 1)::timestamp AT TIME ZONE 'Asia/Seoul')
+    `
+    return { states, consultings, projects }
+  })
+}
+
 async function trySyncLock() {
   await ensureSchema()
   const token = crypto.randomUUID()
@@ -220,6 +255,7 @@ module.exports = {
   getSyncState,
   listRecords,
   listSyncStates,
+  readSalesReportRows,
   releaseSyncLock,
   saveSyncError,
   saveSyncSuccess,
