@@ -5,12 +5,18 @@ let client
 let schemaReady
 
 function databaseUrl() {
-  return String(process.env.POSTGRES_URL || process.env.DATABASE_URL || '').trim()
+  return String(
+    process.env.NEWDB_POSTGRES_URL ||
+      process.env.NEWDB_DATABASE_URL ||
+      process.env.POSTGRES_URL ||
+      process.env.DATABASE_URL ||
+      '',
+  ).trim()
 }
 
 function getDb() {
   const url = databaseUrl()
-  if (!url) throw new Error('POSTGRES_URL or DATABASE_URL is not configured')
+  if (!url) throw new Error('Management database URL is not configured')
   if (!client) client = postgres(url, { max: 2, idle_timeout: 20, connect_timeout: 15, prepare: false })
   return client
 }
