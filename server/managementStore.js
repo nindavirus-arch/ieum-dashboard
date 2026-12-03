@@ -92,15 +92,18 @@ async function upsertRecords(endpoint, rows) {
       payload: sql.json(row),
       synced_at: new Date(),
     }))
-    await sql`
+    const result = await sql`
       INSERT INTO management_api_records_prod ${sql(batch, 'endpoint', 'record_key', 'source_updated_at', 'source_registered_at', 'payload', 'synced_at')}
       ON CONFLICT (endpoint, record_key) DO UPDATE SET
         source_updated_at = EXCLUDED.source_updated_at,
         source_registered_at = EXCLUDED.source_registered_at,
         payload = EXCLUDED.payload,
         synced_at = EXCLUDED.synced_at
+      WHERE management_api_records_prod.source_updated_at IS DISTINCT FROM EXCLUDED.source_updated_at
+         OR management_api_records_prod.source_registered_at IS DISTINCT FROM EXCLUDED.source_registered_at
+         OR management_api_records_prod.payload IS DISTINCT FROM EXCLUDED.payload
     `
-    total += batch.length
+    total += Number(result.count || 0)
   }
   return total
 }
@@ -140,23 +143,38 @@ async function listRecords(endpoint, options = {}) {
   const limit = Math.min(2000, Math.max(1, Number(options.limit) || 1000))
   const offset = Math.max(0, Number(options.offset) || 0)
   const includeTotal = options.includeTotal === true
+  const syncedAfter = text(options.syncedAfter)
   const countRows = includeTotal
-    ? await getDb()`SELECT count(*)::integer AS total FROM management_api_records_prod WHERE endpoint = ${endpoint}`
+    ? syncedAfter
+      ? await getDb()`SELECT count(*)::integer AS total FROM management_api_records_prod WHERE endpoint = ${endpoint} AND synced_at > ${syncedAfter}`
+      : await getDb()`SELECT count(*)::integer AS total FROM management_api_records_prod WHERE endpoint = ${endpoint}`
     : []
-  const rows = await getDb()`
-    SELECT payload
-    FROM management_api_records_prod
-    WHERE endpoint = ${endpoint}
-    ORDER BY source_registered_at ASC NULLS LAST, source_updated_at ASC NULLS LAST, record_key ASC
-    LIMIT ${limit} OFFSET ${offset}
-  `
+  const rows = syncedAfter
+    ? await getDb()`
+        SELECT record_key, synced_at, payload
+        FROM management_api_records_prod
+        WHERE endpoint = ${endpoint} AND synced_at > ${syncedAfter}
+        ORDER BY synced_at ASC, record_key ASC
+        LIMIT ${limit} OFFSET ${offset}
+      `
+    : await getDb()`
+        SELECT record_key, synced_at, payload
+        FROM management_api_records_prod
+        WHERE endpoint = ${endpoint}
+        ORDER BY source_registered_at ASC NULLS LAST, source_updated_at ASC NULLS LAST, record_key ASC
+        LIMIT ${limit} OFFSET ${offset}
+      `
   return {
     records: rows.map(row => {
-      if (typeof row.payload !== 'string') return row.payload
+      let payload = row.payload
       try {
-        return JSON.parse(row.payload)
-      } catch {
-        return row.payload
+        if (typeof payload === 'string') payload = JSON.parse(payload)
+      } catch {}
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload
+      return {
+        ...payload,
+        __managementRecordKey: row.record_key,
+        __managementSyncedAt: row.synced_at instanceof Date ? row.synced_at.toISOString() : String(row.synced_at || ''),
       }
     }),
     total: includeTotal ? Number(countRows[0]?.total || 0) : null,

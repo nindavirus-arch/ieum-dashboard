@@ -25,6 +25,7 @@ module.exports = async function managementData(req, res) {
       limit: req.query?.limit,
       offset: req.query?.offset,
       includeTotal: String(req.query?.includeTotal || '') === '1',
+      syncedAfter: req.query?.syncedAfter,
     })
     return sendJson(res, 200, {
       success: true,

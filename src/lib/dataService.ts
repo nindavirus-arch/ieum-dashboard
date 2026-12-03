@@ -32,6 +32,7 @@ const MANAGEMENT_SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60_000
 const MANAGEMENT_SNAPSHOT_DB = 'ieum-management-cache-v1'
 const MANAGEMENT_SNAPSHOT_STORE = 'snapshots'
 const MANAGEMENT_DERIVED_SNAPSHOT_VERSION = 2
+const MANAGEMENT_RAW_SNAPSHOT_VERSION = 2
 const managementCache = new Map<ManagementDataType, { expires: number; data?: any[]; promise?: Promise<any[]> }>()
 let managementSyncPromise: Promise<void> | null = null
 let managementSyncedAt = 0
@@ -50,6 +51,7 @@ type PersistedManagementSnapshot = {
   savedAt: number
   data: any[]
   schemaVersion?: number
+  cursor?: string
 }
 
 function isDerivedManagementSnapshot(type: ManagementSnapshotKey) {
@@ -86,7 +88,8 @@ async function readManagementSnapshot(type: ManagementSnapshotKey): Promise<Pers
           !snapshot ||
           !Array.isArray(snapshot.data) ||
           Date.now() - Number(snapshot.savedAt || 0) > MANAGEMENT_SNAPSHOT_MAX_AGE_MS ||
-          (isDerivedManagementSnapshot(type) && snapshot.schemaVersion !== MANAGEMENT_DERIVED_SNAPSHOT_VERSION)
+          (isDerivedManagementSnapshot(type) && snapshot.schemaVersion !== MANAGEMENT_DERIVED_SNAPSHOT_VERSION) ||
+          (!isDerivedManagementSnapshot(type) && snapshot.schemaVersion !== MANAGEMENT_RAW_SNAPSHOT_VERSION)
         ) {
           resolve(null)
           return
@@ -100,7 +103,7 @@ async function readManagementSnapshot(type: ManagementSnapshotKey): Promise<Pers
   }
 }
 
-async function writeManagementSnapshot(type: ManagementSnapshotKey, data: any[]) {
+async function writeManagementSnapshot(type: ManagementSnapshotKey, data: any[], cursor = '') {
   try {
     const db = await openManagementSnapshotDb()
     if (!db) return
@@ -110,7 +113,8 @@ async function writeManagementSnapshot(type: ManagementSnapshotKey, data: any[])
         type,
         savedAt: Date.now(),
         data,
-        schemaVersion: isDerivedManagementSnapshot(type) ? MANAGEMENT_DERIVED_SNAPSHOT_VERSION : undefined,
+        schemaVersion: isDerivedManagementSnapshot(type) ? MANAGEMENT_DERIVED_SNAPSHOT_VERSION : MANAGEMENT_RAW_SNAPSHOT_VERSION,
+        cursor: isDerivedManagementSnapshot(type) ? undefined : cursor,
       } satisfies PersistedManagementSnapshot)
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => resolve()
@@ -181,10 +185,9 @@ async function getManagementRows(type: ManagementDataType): Promise<any[]> {
   if (cached?.promise) return cached.promise
 
   const promise = (async () => {
-    const persisted = Date.now() - managementSyncedAt > 5_000
-      ? await readManagementSnapshot(type)
-      : null
-    if (persisted?.data.length) {
+    const syncedRecently = Date.now() - managementSyncedAt <= 5_000
+    const persisted = await readManagementSnapshot(type)
+    if (persisted?.data.length && !syncedRecently) {
       managementCache.set(type, { expires: Date.now() + MANAGEMENT_CACHE_TTL_MS, data: persisted.data })
       void ensureManagementSynced().catch(error => {
         console.warn(`[management API sync deferred] ${type}:`, error)
@@ -193,8 +196,15 @@ async function getManagementRows(type: ManagementDataType): Promise<any[]> {
     }
 
     const pageSize = 2000
-    const loadPage = async (offset: number, includeTotal = false) => {
-      const response = await fetch(`/api/management-data?type=${encodeURIComponent(type)}&limit=${pageSize}&offset=${offset}&includeTotal=${includeTotal ? '1' : '0'}`, {
+    const loadPage = async (offset: number, includeTotal = false, syncedAfter = '') => {
+      const query = new URLSearchParams({
+        type,
+        limit: String(pageSize),
+        offset: String(offset),
+        includeTotal: includeTotal ? '1' : '0',
+      })
+      if (syncedAfter) query.set('syncedAfter', syncedAfter)
+      const response = await fetch(`/api/management-data?${query.toString()}`, {
         headers: { Authorization: `Bearer ${getAuthToken()}` },
       })
       const body = await response.json().catch(() => null)
@@ -205,24 +215,49 @@ async function getManagementRows(type: ManagementDataType): Promise<any[]> {
       return body
     }
 
-    const loadStoredRows = async () => {
-      const first = await loadPage(0, true)
+    const loadStoredRows = async (syncedAfter = '') => {
+      const first = await loadPage(0, true, syncedAfter)
       const total = Number(first.page?.total || first.data.length)
       const offsets: number[] = []
       for (let offset = pageSize; offset < total; offset += pageSize) offsets.push(offset)
       const rest: any[] = []
       for (let index = 0; index < offsets.length; index += 2) {
         const batch = offsets.slice(index, index + 2)
-        rest.push(...await Promise.all(batch.map(offset => loadPage(offset))))
+        rest.push(...await Promise.all(batch.map(offset => loadPage(offset, false, syncedAfter))))
       }
-      return [first, ...rest].flatMap(page => page.data) as any[]
+      const data = [first, ...rest].flatMap(page => page.data) as any[]
+      const cursor = data.reduce((latest, row) => {
+        const value = String(row?.__managementSyncedAt || '')
+        return value && (!latest || value > latest) ? value : latest
+      }, syncedAfter)
+      return { data, cursor }
     }
 
-    let data = await loadStoredRows()
+    if (persisted?.data.length && persisted.cursor) {
+      const delta = await loadStoredRows(persisted.cursor)
+      const merged = new Map<string, any>()
+      persisted.data.forEach((row: any, index: number) => {
+        const key = String(row?.__managementRecordKey || `legacy:${index}`)
+        merged.set(key, row)
+      })
+      delta.data.forEach((row: any, index: number) => {
+        const key = String(row?.__managementRecordKey || `delta:${index}`)
+        merged.set(key, row)
+      })
+      const data = Array.from(merged.values())
+      const cursor = delta.cursor || persisted.cursor
+      managementCache.set(type, { expires: Date.now() + MANAGEMENT_CACHE_TTL_MS, data })
+      void writeManagementSnapshot(type, data, cursor)
+      return data
+    }
+
+    let loaded = await loadStoredRows()
+    let data = loaded.data
     if (!data.length) {
       // 새 운영 저장소의 최초 진입만 전체 동기화를 기다린다.
       await ensureManagementSynced()
-      data = await loadStoredRows()
+      loaded = await loadStoredRows()
+      data = loaded.data
     } else {
       // 평상시에는 마지막 정상 저장본을 즉시 표시하고 최신화는 뒤에서 수행한다.
       void ensureManagementSynced().catch(error => {
@@ -230,7 +265,7 @@ async function getManagementRows(type: ManagementDataType): Promise<any[]> {
       })
     }
     managementCache.set(type, { expires: Date.now() + MANAGEMENT_CACHE_TTL_MS, data })
-    void writeManagementSnapshot(type, data)
+    void writeManagementSnapshot(type, data, loaded.cursor)
     return data
   })()
 

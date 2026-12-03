@@ -36,13 +36,19 @@ function maxUpdatedAt(current, rows) {
 
 async function syncEndpoint(endpoint, forceFull) {
   const state = await getSyncState(endpoint)
+  const lastSuccessAt = state?.last_success_at instanceof Date
+    ? state.last_success_at.getTime()
+    : new Date(String(state?.last_success_at || '')).getTime()
+  if (!forceFull && Number.isFinite(lastSuccessAt) && Date.now() - lastSuccessAt < 45_000) {
+    return { endpoint, mode: 'fresh', rows: 0, pages: 0, lastUpdatedAt: state?.last_source_updated_at || null }
+  }
   const stateUpdatedAt = state?.last_source_updated_at
   const stateValue = stateUpdatedAt instanceof Date ? stateUpdatedAt.toISOString() : String(stateUpdatedAt || '')
   const stateTime = new Date(stateValue).getTime()
   const overlapFloor = Date.now() - 48 * 60 * 60_000
   const updatedFrom = forceFull || !Number.isFinite(stateTime)
     ? ''
-    : new Date(Math.min(stateTime - 60_000, overlapFloor)).toISOString()
+    : new Date(Math.max(stateTime - 60_000, overlapFloor)).toISOString()
   let cursor = ''
   let count = 0
   let pages = 0
