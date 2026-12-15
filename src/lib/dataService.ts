@@ -34,7 +34,7 @@ const MANAGEMENT_SNAPSHOT_STORE = 'snapshots'
 const MANAGEMENT_DERIVED_SNAPSHOT_VERSION = 2
 const MANAGEMENT_RAW_SNAPSHOT_VERSION = 2
 const managementCache = new Map<ManagementDataType, { expires: number; data?: any[]; promise?: Promise<any[]> }>()
-let managementSyncPromise: Promise<void> | null = null
+let managementSyncPromise: Promise<boolean> | null = null
 let managementSyncedAt = 0
 let managementSnapshotDbPromise: Promise<IDBDatabase | null> | null = null
 const SHEET_CACHE_TTL_MS = 5 * 60_000
@@ -145,11 +145,12 @@ function clearSheetCache() {
 }
 
 async function ensureManagementSynced() {
-  if (!MANAGEMENT_API_ENABLED || Date.now() - managementSyncedAt < MANAGEMENT_CACHE_TTL_MS) return
+  if (!MANAGEMENT_API_ENABLED || Date.now() - managementSyncedAt < MANAGEMENT_CACHE_TTL_MS) return false
   if (managementSyncPromise) return managementSyncPromise
 
   managementSyncPromise = (async () => {
     let completed = false
+    let changed = false
     for (let attempt = 0; attempt < 8 && !completed; attempt += 1) {
       const response = await fetch('/api/management-sync', {
         method: 'POST',
@@ -164,17 +165,23 @@ async function ensureManagementSynced() {
       if (!response.ok || !body?.success) {
         throw new Error(body?.message || body?.error || `management sync ${response.status}`)
       }
+      changed = Array.isArray(body.results) && body.results.some((result: any) => Number(result?.rows || 0) > 0)
       completed = true
     }
     if (!completed) throw new Error('management sync is busy')
     managementSyncedAt = Date.now()
     managementCache.clear()
-    notifyDataUpdated()
+    if (changed) notifyDataUpdated()
+    return changed
   })().finally(() => {
     managementSyncPromise = null
   })
 
   return managementSyncPromise
+}
+
+export async function syncManagementData() {
+  return ensureManagementSynced()
 }
 
 async function getManagementRows(type: ManagementDataType): Promise<any[]> {

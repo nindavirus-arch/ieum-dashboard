@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { clearClientDataCache, DATA_UPDATED_EVENT, invalidateDataCache } from './dataService'
+import { clearClientDataCache, DATA_UPDATED_EVENT, invalidateDataCache, syncManagementData } from './dataService'
 
 const VERSION_CHECK_INTERVAL_MS = 10 * 60_000
 const DATA_REFRESH_INTERVAL_MS = 60_000
@@ -60,6 +60,7 @@ export function useDeploymentRefresh() {
 export function useAutoDataRefresh(refresh: () => void | Promise<void>) {
   const refreshRef = useRef(refresh)
   const refreshingRef = useRef(false)
+  const pendingRefreshRef = useRef(false)
   const lastRefreshRef = useRef(Date.now())
 
   useEffect(() => {
@@ -76,20 +77,36 @@ export function useAutoDataRefresh(refresh: () => void | Promise<void>) {
 
       refreshingRef.current = true
       lastRefreshRef.current = Date.now()
-      invalidateDataCache()
       try {
-        await refreshRef.current()
+        if (force) {
+          invalidateDataCache()
+          await refreshRef.current()
+        } else {
+          // Keep the one-minute freshness check, but rebuild the page only when
+          // the management API reports an actual row change.
+          await syncManagementData()
+        }
       } catch {
         // Individual pages keep their existing data and error handling on refresh failure.
       } finally {
         refreshingRef.current = false
+        if (pendingRefreshRef.current) {
+          pendingRefreshRef.current = false
+          void refreshData(true)
+        }
       }
     }
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') void refreshData()
     }
-    const handleDataUpdated = () => void refreshData(true)
+    const handleDataUpdated = () => {
+      if (refreshingRef.current) {
+        pendingRefreshRef.current = true
+        return
+      }
+      void refreshData(true)
+    }
     const interval = window.setInterval(() => void refreshData(), DATA_REFRESH_INTERVAL_MS)
     document.addEventListener('visibilitychange', handleVisibility)
     window.addEventListener(DATA_UPDATED_EVENT, handleDataUpdated)
