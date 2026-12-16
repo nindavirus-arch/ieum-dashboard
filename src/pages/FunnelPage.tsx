@@ -1,5 +1,5 @@
 // src/pages/FunnelPage.tsx
-import { useEffect, useState } from 'react'
+import { startTransition, useEffect, useMemo, useState } from 'react'
 import { format } from 'date-fns'
 import { RefreshCw, ArrowDown } from 'lucide-react'
 import { fetchConsultingStatusEvents, fetchLeads, type ConsultingStatusEvent } from '../lib/dataService'
@@ -42,8 +42,10 @@ export default function FunnelPage() {
   async function load() {
     setLoading(true)
     const [l, events] = await Promise.all([fetchLeads(), fetchConsultingStatusEvents()])
-    setLeads(l)
-    setStatusEvents(events)
+    startTransition(() => {
+      setLeads(l)
+      setStatusEvents(events)
+    })
     setLoading(false)
   }
 
@@ -52,12 +54,19 @@ export default function FunnelPage() {
   const isThisMonth = selectedMonth === format(new Date(), 'yyyy-MM')
   const monthLabel = isThisMonth ? '이번달 DB 전환 흐름' : `${selectedMonth} DB 전환 흐름`
 
-  const monthJourneys = buildLeadJourneys(leads).filter(journey => journey.lead.date.startsWith(selectedMonth))
+  const journeys = useMemo(() => buildLeadJourneys(leads), [leads])
+  const monthJourneys = useMemo(
+    () => journeys.filter(journey => journey.lead.date.startsWith(selectedMonth)),
+    [journeys, selectedMonth],
+  )
   const filtered = filterChannel === 'all'
     ? monthJourneys
     : monthJourneys.filter(journey => journey.lead.channel === filterChannel)
 
-  const visitByPhone = latestVisitByPhone(buildVisitMilestones(statusEvents))
+  const visitByPhone = useMemo(
+    () => latestVisitByPhone(buildVisitMilestones(statusEvents)),
+    [statusEvents],
+  )
   const hasVisit = (phone: string) => visitByPhone.has(phone)
   const retarget = filtered.filter(journey => journey.stage === 'retarget' && !hasVisit(journey.lead.phone)).length
   const firstTotal = filtered.filter(journey => journey.stage === 'first' && !hasVisit(journey.lead.phone)).length
@@ -196,10 +205,10 @@ export default function FunnelPage() {
                     name === 'retarget' ? '리타겟' : name === 'first' ? '1차 DB' : name === 'second' ? '2차 DB' : '3차 DB'
                   ]}
                 />
-                <Bar dataKey="retarget" stackId="a" fill="#7c3aed" radius={[0,0,0,0]} />
-                <Bar dataKey="first" stackId="a" fill="#3b82f6" radius={[0,0,0,0]} />
-                <Bar dataKey="second" stackId="a" fill="#10b981" />
-                <Bar dataKey="third" stackId="a" fill="#06b6d4" radius={[4,4,0,0]} />
+                <Bar isAnimationActive={false} dataKey="retarget" stackId="a" fill="#7c3aed" radius={[0,0,0,0]} />
+                <Bar isAnimationActive={false} dataKey="first" stackId="a" fill="#3b82f6" radius={[0,0,0,0]} />
+                <Bar isAnimationActive={false} dataKey="second" stackId="a" fill="#10b981" />
+                <Bar isAnimationActive={false} dataKey="third" stackId="a" fill="#06b6d4" radius={[4,4,0,0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

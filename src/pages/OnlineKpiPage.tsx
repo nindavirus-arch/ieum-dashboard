@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useEffect, useMemo, useState } from 'react'
 import { eachDayOfInterval, endOfMonth, endOfWeek, format, getDay, getDaysInMonth, parseISO, startOfWeek, subMonths } from 'date-fns'
 import {
   AlertTriangle, CalendarDays, CheckCircle2, DollarSign, FileDown, FileSpreadsheet, Gauge,
@@ -227,12 +227,14 @@ export default function OnlineKpiPage() {
           .then(value => ({ value, error: null as unknown }))
           .catch(error => ({ value: null, error })),
       ])
-      if (leadResult.status === 'fulfilled') setLeads(leadResult.value)
-      if (spendResult.status === 'fulfilled') setSpends(spendResult.value)
-      if (targetResult.status === 'fulfilled') {
-        if (targetResult.value.value) setTargets(targetResult.value.value)
-        else if (targetResult.value.error) setNotice(targetResult.value.error instanceof Error ? targetResult.value.error.message : 'KPI 목표를 불러오지 못했습니다.')
-      }
+      startTransition(() => {
+        if (leadResult.status === 'fulfilled') setLeads(leadResult.value)
+        if (spendResult.status === 'fulfilled') setSpends(spendResult.value)
+        if (targetResult.status === 'fulfilled') {
+          if (targetResult.value.value) setTargets(targetResult.value.value)
+          else if (targetResult.value.error) setNotice(targetResult.value.error instanceof Error ? targetResult.value.error.message : 'KPI 목표를 불러오지 못했습니다.')
+        }
+      })
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'KPI 데이터를 불러오지 못했습니다.')
     } finally {
@@ -799,9 +801,9 @@ export default function OnlineKpiPage() {
                 <Legend formatter={value => value === 'retarget' ? '리타겟' : value === 'first' ? '1차 유효DB' : '바로 상담 2차DB'} wrapperStyle={{ fontSize: 11 }} />
                 <ReferenceLine y={minDaily} stroke="#10b981" strokeDasharray="5 4" label={{ value: `기본 ${minDaily}`, fontSize: 10, fill: '#059669' }} />
                 <ReferenceLine y={stretchDaily} stroke="#3b82f6" strokeDasharray="5 4" label={{ value: `상향 ${stretchDaily}`, fontSize: 10, fill: '#2563eb' }} />
-                {includeRetarget && <Bar dataKey="retarget" stackId="db" fill="#8b5cf6" radius={[3, 3, 0, 0]} maxBarSize={26} />}
-                <Bar dataKey="first" stackId="db" fill="#3b82f6" radius={[3, 3, 0, 0]} maxBarSize={26} />
-                <Bar dataKey="directSecond" stackId="db" fill="#10b981" radius={[3, 3, 0, 0]} maxBarSize={26} />
+                {includeRetarget && <Bar isAnimationActive={false} dataKey="retarget" stackId="db" fill="#8b5cf6" radius={[3, 3, 0, 0]} maxBarSize={26} />}
+                <Bar isAnimationActive={false} dataKey="first" stackId="db" fill="#3b82f6" radius={[3, 3, 0, 0]} maxBarSize={26} />
+                <Bar isAnimationActive={false} dataKey="directSecond" stackId="db" fill="#10b981" radius={[3, 3, 0, 0]} maxBarSize={26} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -847,9 +849,9 @@ export default function OnlineKpiPage() {
                   return [`${value.toLocaleString()}건`, labels[name] || name]
                 }} contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e2e8f0' }} />
                 <Legend formatter={value => value === 'cumulative' ? '실제 누적' : value === 'minCumulative' ? '기본 목표' : '상향 목표'} wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="cumulative" stroke="#0f172a" strokeWidth={3} dot={{ r: 2 }} />
-                <Line type="monotone" dataKey="minCumulative" stroke="#10b981" strokeWidth={2} strokeDasharray="5 4" dot={false} />
-                <Line type="monotone" dataKey="stretchCumulative" stroke="#3b82f6" strokeWidth={2} strokeDasharray="5 4" dot={false} />
+                <Line isAnimationActive={false} type="monotone" dataKey="cumulative" stroke="#0f172a" strokeWidth={3} dot={{ r: 2 }} />
+                <Line isAnimationActive={false} type="monotone" dataKey="minCumulative" stroke="#10b981" strokeWidth={2} strokeDasharray="5 4" dot={false} />
+                <Line isAnimationActive={false} type="monotone" dataKey="stretchCumulative" stroke="#3b82f6" strokeWidth={2} strokeDasharray="5 4" dot={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>

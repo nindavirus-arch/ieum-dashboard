@@ -250,9 +250,9 @@ export default function OnlineKpiReport({ acquisitions, conversions, spends, tar
                   <YAxis yAxisId="spend" orientation="right" tick={{ fontSize: 10, fill: '#8b5cf6' }} tickFormatter={value => `${Math.round(value / 10000)}만`} />
                   <Tooltip formatter={(value: number, name: string) => [name === 'spend' ? money(value) : `${value}건`, name === 'first' ? '1차 DB' : name === 'second' ? '바로상담 2차' : '광고비']} />
                   <Legend formatter={value => value === 'first' ? '1차 DB' : value === 'second' ? '바로상담 2차' : '광고비'} />
-                  <Bar yAxisId="db" dataKey="first" stackId="db" fill="#3b82f6" maxBarSize={30} />
-                  <Bar yAxisId="db" dataKey="second" stackId="db" fill="#10b981" maxBarSize={30} />
-                  <Line yAxisId="spend" type="monotone" dataKey="spend" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 2 }} />
+                  <Bar isAnimationActive={false} yAxisId="db" dataKey="first" stackId="db" fill="#3b82f6" maxBarSize={30} />
+                  <Bar isAnimationActive={false} yAxisId="db" dataKey="second" stackId="db" fill="#10b981" maxBarSize={30} />
+                  <Line isAnimationActive={false} yAxisId="spend" type="monotone" dataKey="spend" stroke="#8b5cf6" strokeWidth={2.5} dot={{ r: 2 }} />
                 </ComposedChart>
               </ResponsiveContainer>
             </div>

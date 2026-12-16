@@ -1,5 +1,5 @@
 // src/pages/DBManagePage.tsx
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useEffect, useMemo, useState } from 'react'
 import { format, startOfMonth, endOfMonth, subDays, startOfYear, endOfYear } from 'date-fns'
 import { RefreshCw, Search, Pencil, Plus, X, Save, ChevronDown, History, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
@@ -41,18 +41,6 @@ type QuotePathInfo = { key: QuotePathKey; label: string; tone: string; tooltip: 
 type BuildingTypeGroup = 'apartment' | 'non_apartment' | 'unclassified'
 type BuildingTypeFilter = 'all' | BuildingTypeGroup
 type BuildingTypeInfo = { group: BuildingTypeGroup; label: string; tone: string; tooltip: string; confidence: 'confirmed' | 'inferred' | 'unknown' }
-const LEADS_SESSION_KEY = 'ieum-db-manage-leads'
-const MAPPINGS_SESSION_KEY = 'ieum-db-manage-mappings'
-
-function readSessionRows<T>(key: string): T[] {
-  try {
-    const value = window.sessionStorage.getItem(key)
-    return value ? JSON.parse(value) : []
-  } catch {
-    return []
-  }
-}
-
 function today() { return format(new Date(), 'yyyy-MM-dd') }
 function thisMonth() { return format(new Date(), 'yyyy-MM') }
 function thisYear() { return format(new Date(), 'yyyy') }
@@ -444,8 +432,8 @@ function StageHistoryPanel({ rows }: { rows: LeadRecord[] }) {
 }
 
 export default function DBManagePage() {
-  const [leads, setLeads] = useState<LeadRecord[]>(() => readSessionRows<LeadRecord>(LEADS_SESSION_KEY))
-  const [mappings, setMappings] = useState<MappingRow[]>(() => readSessionRows<MappingRow>(MAPPINGS_SESSION_KEY))
+  const [leads, setLeads] = useState<LeadRecord[]>([])
+  const [mappings, setMappings] = useState<MappingRow[]>([])
   const [statusEvents, setStatusEvents] = useState<ConsultingStatusEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [stage, setStage] = useState<'all' | 'history' | DisplayStage>('all')
@@ -472,18 +460,14 @@ export default function DBManagePage() {
     try {
       if (force) invalidateDataCache()
       const [l, m, events] = await Promise.all([fetchLeads(undefined, undefined, { includeRawMeta: true }), fetchMappings(), fetchConsultingStatusEvents()])
-      setLeads(l)
-      setMappings(m)
-      setStatusEvents(events)
+      startTransition(() => {
+        setLeads(l)
+        setMappings(m)
+        setStatusEvents(events)
+      })
     } finally { setLoading(false) }
   }
   useEffect(() => { load(false) }, [])
-  useEffect(() => {
-    try { window.sessionStorage.setItem(LEADS_SESSION_KEY, JSON.stringify(leads)) } catch {}
-  }, [leads])
-  useEffect(() => {
-    try { window.sessionStorage.setItem(MAPPINGS_SESSION_KEY, JSON.stringify(mappings)) } catch {}
-  }, [mappings])
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(null), 3500)

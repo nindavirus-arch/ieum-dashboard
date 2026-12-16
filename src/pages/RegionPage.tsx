@@ -1,5 +1,5 @@
 // src/pages/RegionPage.tsx
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useEffect, useMemo, useState } from 'react'
 import { format, subMonths } from 'date-fns'
 import { ChevronRight, MapPin, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react'
 import clsx from 'clsx'
@@ -63,8 +63,10 @@ export default function RegionPage() {
     setLoading(true)
     try {
       const [rows, events] = await Promise.all([fetchLeads(), fetchConsultingStatusEvents()])
-      setAllLeads(finalLeads(rows))
-      setStatusEvents(events)
+      startTransition(() => {
+        setAllLeads(finalLeads(rows))
+        setStatusEvents(events)
+      })
     } finally {
       setLoading(false)
     }

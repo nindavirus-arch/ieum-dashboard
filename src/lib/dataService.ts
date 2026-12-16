@@ -37,6 +37,19 @@ const managementCache = new Map<ManagementDataType, { expires: number; data?: an
 let managementSyncPromise: Promise<boolean> | null = null
 let managementSyncedAt = 0
 let managementSnapshotDbPromise: Promise<IDBDatabase | null> | null = null
+let computedLeads: LeadRecord[] | null = null
+let computedLeadsPromise: Promise<LeadRecord[]> | null = null
+let computedRichLeads: LeadRecord[] | null = null
+let computedRichLeadsPromise: Promise<LeadRecord[]> | null = null
+let computedRawLeads: LeadRecord[] | null = null
+let computedRawLeadsPromise: Promise<LeadRecord[]> | null = null
+let computedStatusEvents: ConsultingStatusEvent[] | null = null
+let computedStatusEventsPromise: Promise<ConsultingStatusEvent[]> | null = null
+let computedProjects: ProjectRecord[] | null = null
+let computedProjectsPromise: Promise<ProjectRecord[]> | null = null
+let computedDashboardContracts: DashboardContractDaily[] | null = null
+let computedDashboardContractsPromise: Promise<DashboardContractDaily[]> | null = null
+let computedDataGeneration = 0
 const SHEET_CACHE_TTL_MS = 5 * 60_000
 const PERSISTED_SHEET_CACHE_TTL_MS = 10 * 60_000
 const PERSISTED_SHEET_TYPES = new Set<SheetType>(['leads', 'adSpend', 'mapping', 'kpiTargets', 'projects'])
@@ -134,13 +147,31 @@ async function readDerivedSnapshot<T>(type: ManagementSnapshotKey): Promise<T[] 
 }
 
 function notifyDataUpdated() {
+  clearComputedDataCache()
   updatedAtCache = null
   window.dispatchEvent(new Event(DATA_UPDATED_EVENT))
+}
+
+function clearComputedDataCache() {
+  computedDataGeneration += 1
+  computedLeads = null
+  computedLeadsPromise = null
+  computedRichLeads = null
+  computedRichLeadsPromise = null
+  computedRawLeads = null
+  computedRawLeadsPromise = null
+  computedStatusEvents = null
+  computedStatusEventsPromise = null
+  computedProjects = null
+  computedProjectsPromise = null
+  computedDashboardContracts = null
+  computedDashboardContractsPromise = null
 }
 
 function clearSheetCache() {
   sheetCache.clear()
   managementCache.clear()
+  clearComputedDataCache()
   clearPersistedSheetCache()
 }
 
@@ -171,7 +202,10 @@ async function ensureManagementSynced() {
     if (!completed) throw new Error('management sync is busy')
     managementSyncedAt = Date.now()
     managementCache.clear()
-    if (changed) notifyDataUpdated()
+    if (changed) {
+      clearComputedDataCache()
+      notifyDataUpdated()
+    }
     return changed
   })().finally(() => {
     managementSyncPromise = null
@@ -1300,7 +1334,7 @@ export type ConsultingStatusEvent = {
   sequence: number
 }
 
-export async function fetchConsultingStatusEvents(): Promise<ConsultingStatusEvent[]> {
+async function fetchConsultingStatusEventsUncached(): Promise<ConsultingStatusEvent[]> {
   if (MANAGEMENT_API_ENABLED) {
     const persisted = await readDerivedSnapshot<ConsultingStatusEvent>('derived:status-events')
     if (persisted) return persisted
@@ -1324,6 +1358,21 @@ export async function fetchConsultingStatusEvents(): Promise<ConsultingStatusEve
   }).filter((event: ConsultingStatusEvent) => Boolean(event.phone && /^01[0-9]{8,9}$/.test(event.phone) && event.status))
   if (MANAGEMENT_API_ENABLED) await writeManagementSnapshot('derived:status-events', events)
   return events
+}
+
+export function fetchConsultingStatusEvents(): Promise<ConsultingStatusEvent[]> {
+  if (computedStatusEvents) return Promise.resolve(computedStatusEvents)
+  if (!computedStatusEventsPromise) {
+    const generation = computedDataGeneration
+    const promise = fetchConsultingStatusEventsUncached()
+      .then(events => {
+        if (generation === computedDataGeneration) computedStatusEvents = events
+        return events
+      })
+      .finally(() => { if (computedStatusEventsPromise === promise) computedStatusEventsPromise = null })
+    computedStatusEventsPromise = promise
+  }
+  return computedStatusEventsPromise
 }
 
 function directSalesRawLookup(secondRawRows: any[]) {
@@ -2262,7 +2311,7 @@ function applyReentryClassification(leads: LeadRecord[]): LeadRecord[] {
   })
 }
 
-export async function fetchConsultingRawLeads(startDate?: string, endDate?: string): Promise<LeadRecord[]> {
+async function fetchConsultingRawLeadsUncached(startDate?: string, endDate?: string): Promise<LeadRecord[]> {
   const [managementConsultings, managementUtms] = await Promise.all([
     tryManagementRows('consultings'),
     tryManagementRows('consulting-utms'),
@@ -2290,7 +2339,24 @@ export async function fetchConsultingRawLeads(startDate?: string, endDate?: stri
     .sort((a: LeadRecord, b: LeadRecord) => String((b as any).registeredAt || b.date).localeCompare(String((a as any).registeredAt || a.date)))
 }
 
-export async function fetchLeads(startDate?: string, endDate?: string, options: { includeRawMeta?: boolean; includeRawAttribution?: boolean } = {}): Promise<LeadRecord[]> {
+export function fetchConsultingRawLeads(startDate?: string, endDate?: string): Promise<LeadRecord[]> {
+  const cacheable = !startDate && !endDate
+  if (!cacheable) return fetchConsultingRawLeadsUncached(startDate, endDate)
+  if (computedRawLeads) return Promise.resolve(computedRawLeads)
+  if (!computedRawLeadsPromise) {
+    const generation = computedDataGeneration
+    const promise = fetchConsultingRawLeadsUncached()
+      .then(leads => {
+        if (generation === computedDataGeneration) computedRawLeads = leads
+        return leads
+      })
+      .finally(() => { if (computedRawLeadsPromise === promise) computedRawLeadsPromise = null })
+    computedRawLeadsPromise = promise
+  }
+  return computedRawLeadsPromise
+}
+
+async function fetchLeadsUncached(startDate?: string, endDate?: string, options: { includeRawMeta?: boolean; includeRawAttribution?: boolean } = {}): Promise<LeadRecord[]> {
   const canUseDerivedSnapshot = MANAGEMENT_API_ENABLED && !startDate && !endDate && !options.includeRawMeta && !options.includeRawAttribution
   if (canUseDerivedSnapshot) {
     const persisted = await readDerivedSnapshot<LeadRecord>('derived:leads')
@@ -2371,6 +2437,38 @@ export async function fetchLeads(startDate?: string, endDate?: string, options: 
   return classifiedAll
     .filter((r: LeadRecord) => inRange(r.date, startDate, endDate))
     .sort((a: LeadRecord, b: LeadRecord) => String((b as any).registeredAt || b.date).localeCompare(String((a as any).registeredAt || a.date)))
+}
+
+export function fetchLeads(startDate?: string, endDate?: string, options: { includeRawMeta?: boolean; includeRawAttribution?: boolean } = {}): Promise<LeadRecord[]> {
+  const cacheable = !startDate && !endDate && !options.includeRawMeta && !options.includeRawAttribution
+  const richCacheable = !startDate && !endDate && options.includeRawMeta && !options.includeRawAttribution
+  if (richCacheable) {
+    if (computedRichLeads) return Promise.resolve(computedRichLeads)
+    if (!computedRichLeadsPromise) {
+      const generation = computedDataGeneration
+      const promise = fetchLeadsUncached(undefined, undefined, options)
+        .then(leads => {
+          if (generation === computedDataGeneration) computedRichLeads = leads
+          return leads
+        })
+        .finally(() => { if (computedRichLeadsPromise === promise) computedRichLeadsPromise = null })
+      computedRichLeadsPromise = promise
+    }
+    return computedRichLeadsPromise
+  }
+  if (!cacheable) return fetchLeadsUncached(startDate, endDate, options)
+  if (computedLeads) return Promise.resolve(computedLeads)
+  if (!computedLeadsPromise) {
+    const generation = computedDataGeneration
+    const promise = fetchLeadsUncached()
+      .then(leads => {
+        if (generation === computedDataGeneration) computedLeads = leads
+        return leads
+      })
+      .finally(() => { if (computedLeadsPromise === promise) computedLeadsPromise = null })
+    computedLeadsPromise = promise
+  }
+  return computedLeadsPromise
 }
 
 // ─── Ad Spend ────────────────────────────────────────────
@@ -2494,7 +2592,7 @@ export async function uploadProjectFile(file: File) {
   return parsed
 }
 
-export async function fetchProjects(startDate?: string, endDate?: string): Promise<ProjectRecord[]> {
+async function fetchProjectsUncached(startDate?: string, endDate?: string): Promise<ProjectRecord[]> {
   const managementProjects = await tryManagementRows('projects')
   if (managementProjects) {
     const mappings = await fetchMappings()
@@ -2516,13 +2614,30 @@ export async function fetchProjects(startDate?: string, endDate?: string): Promi
     .sort((a, b) => b.contractDate.localeCompare(a.contractDate))
 }
 
+export function fetchProjects(startDate?: string, endDate?: string): Promise<ProjectRecord[]> {
+  const cacheable = !startDate && !endDate
+  if (!cacheable) return fetchProjectsUncached(startDate, endDate)
+  if (computedProjects) return Promise.resolve(computedProjects)
+  if (!computedProjectsPromise) {
+    const generation = computedDataGeneration
+    const promise = fetchProjectsUncached()
+      .then(projects => {
+        if (generation === computedDataGeneration) computedProjects = projects
+        return projects
+      })
+      .finally(() => { if (computedProjectsPromise === promise) computedProjectsPromise = null })
+    computedProjectsPromise = promise
+  }
+  return computedProjectsPromise
+}
+
 export type DashboardContractDaily = {
   date: string
   contractCount: number
   contractAmount: number
 }
 
-export async function fetchDashboardContracts(): Promise<DashboardContractDaily[]> {
+async function fetchDashboardContractsUncached(): Promise<DashboardContractDaily[]> {
   if (MANAGEMENT_API_ENABLED) {
     const persisted = await readDerivedSnapshot<DashboardContractDaily>('derived:dashboard-contracts')
     if (persisted) return persisted
@@ -2553,6 +2668,21 @@ export async function fetchDashboardContracts(): Promise<DashboardContractDaily[
     }))
     .filter(row => /^\d{4}-\d{2}-\d{2}$/.test(row.date))
     .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export function fetchDashboardContracts(): Promise<DashboardContractDaily[]> {
+  if (computedDashboardContracts) return Promise.resolve(computedDashboardContracts)
+  if (!computedDashboardContractsPromise) {
+    const generation = computedDataGeneration
+    const promise = fetchDashboardContractsUncached()
+      .then(rows => {
+        if (generation === computedDataGeneration) computedDashboardContracts = rows
+        return rows
+      })
+      .finally(() => { if (computedDashboardContractsPromise === promise) computedDashboardContractsPromise = null })
+    computedDashboardContractsPromise = promise
+  }
+  return computedDashboardContractsPromise
 }
 
 export async function fetchKpiTargets(): Promise<KpiTarget[]> {

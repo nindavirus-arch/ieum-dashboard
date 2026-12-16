@@ -1,5 +1,5 @@
 // src/pages/ChannelsPage.tsx
-import { useEffect, useState } from 'react'
+import { startTransition, useEffect, useMemo, useState } from 'react'
 import { endOfMonth, endOfYear, format, parseISO, startOfMonth, startOfYear, subDays } from 'date-fns'
 import { HelpCircle, RefreshCw, TrendingUp } from 'lucide-react'
 import { Bar, CartesianGrid, ComposedChart, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -143,9 +143,11 @@ export default function ChannelsPage() {
         fetchAdSpend(),
         fetchProjects().catch(() => []),
       ])
-      if (leadResult.status === 'fulfilled') setLeads(leadResult.value)
-      if (spendResult.status === 'fulfilled') setSpends(spendResult.value)
-      if (projectResult.status === 'fulfilled') setProjects(projectResult.value)
+      startTransition(() => {
+        if (leadResult.status === 'fulfilled') setLeads(leadResult.value)
+        if (spendResult.status === 'fulfilled') setSpends(spendResult.value)
+        if (projectResult.status === 'fulfilled') setProjects(projectResult.value)
+      })
     } finally {
       setLoading(false)
     }
@@ -155,7 +157,11 @@ export default function ChannelsPage() {
   useAutoDataRefresh(load)
 
   const range = performanceRange(viewMode, selectedDate, customStart, customEnd)
-  const periodJourneys = buildLeadJourneys(leads).filter(journey => journey.lead.date >= range.start && journey.lead.date <= range.end)
+  const journeys = useMemo(() => buildLeadJourneys(leads), [leads])
+  const periodJourneys = useMemo(
+    () => journeys.filter(journey => journey.lead.date >= range.start && journey.lead.date <= range.end),
+    [journeys, range.end, range.start],
+  )
   const periodLeads = periodJourneys.map(journey => journey.lead)
   const periodSpends = spends.filter(spend => spend.date >= range.start && spend.date <= range.end)
   const periodContracts = buildProjectAttribution(
@@ -354,16 +360,16 @@ export default function ChannelsPage() {
                 <YAxis yAxisId="db" orientation="right" tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} allowDecimals={false} />
                 <Tooltip formatter={(value: number, name: string) => name === 'spendMan' ? [`${value.toLocaleString()}만원`, '광고비'] : [`${value.toLocaleString()}건`, name === 'firstDB' ? '1차 DB' : '2차 DB']} contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e2e8f0' }} />
                 <Legend formatter={value => value === 'spendMan' ? '광고비(만원)' : value === 'firstDB' ? '1차 DB' : '2차 DB'} wrapperStyle={{ fontSize: 11 }} />
-                <Bar yAxisId="spend" dataKey="spendMan" fill="#8b5cf6" radius={[4, 4, 0, 0]} maxBarSize={30}>
+                <Bar isAnimationActive={false} yAxisId="spend" dataKey="spendMan" fill="#8b5cf6" radius={[4, 4, 0, 0]} maxBarSize={30}>
                   <LabelList dataKey="spendMan" position="top" formatter={(value: number) => value > 0 ? `${value}만` : ''} style={{ fontSize: 10, fill: '#7c3aed', fontWeight: 600 }} />
                 </Bar>
-                <Bar yAxisId="db" dataKey="cFunnel" fill="#a855f7" radius={[4, 4, 0, 0]} maxBarSize={30}>
+                <Bar isAnimationActive={false} yAxisId="db" dataKey="cFunnel" fill="#a855f7" radius={[4, 4, 0, 0]} maxBarSize={30}>
                   <LabelList dataKey="cFunnel" position="top" formatter={(value: number) => value > 0 ? `${value}` : ''} style={{ fontSize: 10, fill: '#7e22ce', fontWeight: 600 }} />
                 </Bar>
-                <Bar yAxisId="db" dataKey="firstDB" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={30}>
+                <Bar isAnimationActive={false} yAxisId="db" dataKey="firstDB" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={30}>
                   <LabelList dataKey="firstDB" position="top" formatter={(value: number) => value > 0 ? `${value}` : ''} style={{ fontSize: 10, fill: '#2563eb', fontWeight: 600 }} />
                 </Bar>
-                <Bar yAxisId="db" dataKey="secondDB" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={30}>
+                <Bar isAnimationActive={false} yAxisId="db" dataKey="secondDB" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={30}>
                   <LabelList dataKey="secondDB" position="top" formatter={(value: number) => value > 0 ? `${value}` : ''} style={{ fontSize: 10, fill: '#059669', fontWeight: 600 }} />
                 </Bar>
               </ComposedChart>

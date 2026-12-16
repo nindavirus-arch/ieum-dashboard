@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useEffect, useMemo, useState } from 'react'
 import { endOfMonth, format, parseISO, startOfMonth, subMonths } from 'date-fns'
 import { RefreshCw, TrendingUp, Users } from 'lucide-react'
 import clsx from 'clsx'
@@ -63,8 +63,10 @@ export default function SalesPerformancePage() {
         fetchConsultingRawLeads().then(rows => rows.length ? rows : fetchLeads(undefined, undefined, { includeRawMeta: true })),
         fetchProjects().catch(() => []),
       ])
-      setLeads(leadRows)
-      setProjects(projectRows)
+      startTransition(() => {
+        setLeads(leadRows)
+        setProjects(projectRows)
+      })
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '영업관리 데이터를 불러오지 못했습니다.')
     } finally {
