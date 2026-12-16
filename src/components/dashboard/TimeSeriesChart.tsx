@@ -28,19 +28,37 @@ function safeDate(date: string) {
 export default function TimeSeriesChart({ leads, spends, viewMode, selectedDate, startDate, endDate }: Props) {
   const data = useMemo(() => {
     const base = safeDate(selectedDate)
+    const keyForDate = (date: string) => {
+      if (viewMode === 'monthly') return date.slice(0, 7)
+      if (viewMode === 'yearly') return date.slice(0, 4)
+      return date
+    }
+    const leadTotals = new Map<string, { paidDb: number; organicDb: number; externalDb: number; unclassifiedDb: number }>()
+    leads.forEach(lead => {
+      const key = keyForDate(lead.date)
+      const current = leadTotals.get(key) || { paidDb: 0, organicDb: 0, externalDb: 0, unclassifiedDb: 0 }
+      const group = trafficGroup(lead)
+      if (group === 'paid') current.paidDb += 1
+      else if (group === 'organic') current.organicDb += 1
+      else if (group === 'external') current.externalDb += 1
+      else current.unclassifiedDb += 1
+      leadTotals.set(key, current)
+    })
+    const spendTotals = new Map<string, number>()
+    spends.forEach(spend => {
+      if (!isPaidChannel(spend.channel)) return
+      const key = keyForDate(spend.date)
+      spendTotals.set(key, (spendTotals.get(key) || 0) + spend.amount)
+    })
+    const point = (key: string, label: string) => ({
+      label,
+      ...(leadTotals.get(key) || { paidDb: 0, organicDb: 0, externalDb: 0, unclassifiedDb: 0 }),
+      spend: Math.round((spendTotals.get(key) || 0) / 10000),
+    })
 
     if (viewMode === 'daily') {
       const days = eachDayOfInterval({ start: startOfMonth(base), end: endOfMonth(base) })
-      return days.map(d => {
-        const key = format(d, 'yyyy-MM-dd')
-        const matched = leads.filter(l => l.date === key)
-        const paidDb = matched.filter(l => trafficGroup(l) === 'paid').length
-        const organicDb = matched.filter(l => trafficGroup(l) === 'organic').length
-        const externalDb = matched.filter(l => trafficGroup(l) === 'external').length
-        const unclassifiedDb = matched.filter(l => trafficGroup(l) === 'unclassified').length
-        const spend = spends.filter(s => s.date === key && isPaidChannel(s.channel)).reduce((a, b) => a + b.amount, 0)
-        return { label: format(d, 'd일'), paidDb, organicDb, externalDb, unclassifiedDb, spend: Math.round(spend / 10000) }
-      })
+      return days.map(d => point(format(d, 'yyyy-MM-dd'), format(d, 'd일')))
     }
 
     if (viewMode === 'weekly' || viewMode === 'custom') {
@@ -48,46 +66,19 @@ export default function TimeSeriesChart({ leads, spends, viewMode, selectedDate,
         start: safeDate(startDate || format(subDays(base, 6), 'yyyy-MM-dd')),
         end: safeDate(endDate || selectedDate),
       })
-      return days.map(d => {
-        const key = format(d, 'yyyy-MM-dd')
-        const matched = leads.filter(l => l.date === key)
-        const paidDb = matched.filter(l => trafficGroup(l) === 'paid').length
-        const organicDb = matched.filter(l => trafficGroup(l) === 'organic').length
-        const externalDb = matched.filter(l => trafficGroup(l) === 'external').length
-        const unclassifiedDb = matched.filter(l => trafficGroup(l) === 'unclassified').length
-        const spend = spends.filter(s => s.date === key && isPaidChannel(s.channel)).reduce((a, b) => a + b.amount, 0)
-        return { label: format(d, 'MM/dd'), paidDb, organicDb, externalDb, unclassifiedDb, spend: Math.round(spend / 10000) }
-      })
+      return days.map(d => point(format(d, 'yyyy-MM-dd'), format(d, 'MM/dd')))
     }
 
     if (viewMode === 'monthly') {
       const months = eachMonthOfInterval({ start: startOfYear(base), end: endOfYear(base) })
-      return months.map(m => {
-        const key = format(m, 'yyyy-MM')
-        const matched = leads.filter(l => l.date.startsWith(key))
-        const paidDb = matched.filter(l => trafficGroup(l) === 'paid').length
-        const organicDb = matched.filter(l => trafficGroup(l) === 'organic').length
-        const externalDb = matched.filter(l => trafficGroup(l) === 'external').length
-        const unclassifiedDb = matched.filter(l => trafficGroup(l) === 'unclassified').length
-        const spend = spends.filter(s => s.date.startsWith(key) && isPaidChannel(s.channel)).reduce((a, b) => a + b.amount, 0)
-        return { label: format(m, 'MM월'), paidDb, organicDb, externalDb, unclassifiedDb, spend: Math.round(spend / 10000) }
-      })
+      return months.map(m => point(format(m, 'yyyy-MM'), format(m, 'MM월')))
     }
 
     // yearly: 선택연 기준 최근 5년 추이
     const start = subYears(startOfYear(base), 4)
     const years: Date[] = []
     for (let y = start.getFullYear(); y <= base.getFullYear(); y++) years.push(new Date(y, 0, 1))
-    return years.map(yDate => {
-      const key = format(yDate, 'yyyy')
-      const matched = leads.filter(l => l.date.startsWith(key))
-      const paidDb = matched.filter(l => trafficGroup(l) === 'paid').length
-      const organicDb = matched.filter(l => trafficGroup(l) === 'organic').length
-      const externalDb = matched.filter(l => trafficGroup(l) === 'external').length
-      const unclassifiedDb = matched.filter(l => trafficGroup(l) === 'unclassified').length
-      const spend = spends.filter(s => s.date.startsWith(key) && isPaidChannel(s.channel)).reduce((a, b) => a + b.amount, 0)
-      return { label: format(yDate, 'yyyy년'), paidDb, organicDb, externalDb, unclassifiedDb, spend: Math.round(spend / 10000) }
-    })
+    return years.map(yDate => point(format(yDate, 'yyyy'), format(yDate, 'yyyy년')))
   }, [leads, spends, viewMode, selectedDate, startDate, endDate])
 
   return (
@@ -125,11 +116,11 @@ export default function TimeSeriesChart({ leads, spends, viewMode, selectedDate,
           formatter={(val) => val === 'paidDb' ? '온라인광고' : val === 'organicDb' ? '온라인 직접·자연' : val === 'externalDb' ? '외부·제휴' : val === 'unclassifiedDb' ? '미분류' : '광고비(만)'}
           wrapperStyle={{ fontSize: 11 }}
         />
-        <Area type="monotone" dataKey="paidDb" stroke="#3b82f6" strokeWidth={2} fill="url(#dbGrad)" dot={false} />
-        <Area type="monotone" dataKey="organicDb" stroke="#14b8a6" strokeWidth={2} fill="none" dot={false} />
-        <Area type="monotone" dataKey="externalDb" stroke="#64748b" strokeWidth={2} fill="url(#externalGrad)" dot={false} />
-        <Area type="monotone" dataKey="unclassifiedDb" stroke="#cbd5e1" strokeWidth={2} strokeDasharray="4 4" fill="none" dot={false} />
-        <Area type="monotone" dataKey="spend" stroke="#8b5cf6" strokeWidth={2} fill="url(#spendGrad)" dot={false} />
+        <Area isAnimationActive={false} type="monotone" dataKey="paidDb" stroke="#3b82f6" strokeWidth={2} fill="url(#dbGrad)" dot={false} />
+        <Area isAnimationActive={false} type="monotone" dataKey="organicDb" stroke="#14b8a6" strokeWidth={2} fill="none" dot={false} />
+        <Area isAnimationActive={false} type="monotone" dataKey="externalDb" stroke="#64748b" strokeWidth={2} fill="url(#externalGrad)" dot={false} />
+        <Area isAnimationActive={false} type="monotone" dataKey="unclassifiedDb" stroke="#cbd5e1" strokeWidth={2} strokeDasharray="4 4" fill="none" dot={false} />
+        <Area isAnimationActive={false} type="monotone" dataKey="spend" stroke="#8b5cf6" strokeWidth={2} fill="url(#spendGrad)" dot={false} />
       </AreaChart>
     </ResponsiveContainer>
   )

@@ -1,5 +1,5 @@
 // src/pages/DashboardPage.tsx
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, startOfWeek, endOfWeek, parseISO, subDays, subWeeks, subMonths, subYears, eachDayOfInterval } from 'date-fns'
 import { Users, DollarSign, TrendingDown, CalendarDays, RefreshCw, ChevronDown, HelpCircle } from 'lucide-react'
 import { fetchLeads, fetchAdSpend, fetchKpiTargets, fetchDashboardContracts, fetchConsultingStatusEvents, invalidateDataCache, type ConsultingStatusEvent, type DashboardContractDaily, type KpiTarget } from '../lib/dataService'
@@ -346,12 +346,14 @@ export default function DashboardPage() {
         fetchDashboardContracts(),
         fetchConsultingStatusEvents(),
       ])
-      if (leadResult.status === 'fulfilled') setLeads(leadResult.value)
-      if (spendResult.status === 'fulfilled') setSpends(spendResult.value)
-      if (targetResult.status === 'fulfilled') setTargets(targetResult.value)
-      if (projectResult.status === 'fulfilled') setContractDaily(projectResult.value)
-      if (statusEventResult.status === 'fulfilled') setStatusEvents(statusEventResult.value)
-      if (leadResult.status === 'fulfilled' && spendResult.status === 'fulfilled' && projectResult.status === 'fulfilled') setHasExactData(true)
+      startTransition(() => {
+        if (leadResult.status === 'fulfilled') setLeads(leadResult.value)
+        if (spendResult.status === 'fulfilled') setSpends(spendResult.value)
+        if (targetResult.status === 'fulfilled') setTargets(targetResult.value)
+        if (projectResult.status === 'fulfilled') setContractDaily(projectResult.value)
+        if (statusEventResult.status === 'fulfilled') setStatusEvents(statusEventResult.value)
+        if (leadResult.status === 'fulfilled' && spendResult.status === 'fulfilled' && projectResult.status === 'fulfilled') setHasExactData(true)
+      })
       const errors = [
         leadResult.status === 'rejected' ? `DB: ${leadResult.reason instanceof Error ? leadResult.reason.message : String(leadResult.reason)}` : '',
         spendResult.status === 'rejected' ? `광고비: ${spendResult.reason instanceof Error ? spendResult.reason.message : String(spendResult.reason)}` : '',
@@ -379,15 +381,27 @@ export default function DashboardPage() {
 
   const journeys = useMemo(() => buildLeadJourneys(leads), [leads])
   const validLeads = useMemo(() => journeys.map(journey => journey.lead), [journeys])
-  const activeJourneys = journeys.filter(journey => inRange(journey.lead.date, range.activeStart, range.activeEnd))
-  const activeLeads = activeJourneys.map(journey => journey.lead)
-  const activeSpends = spends.filter(s => inRange(s.date, range.activeStart, range.activeEnd))
-  const paidValidLeads = activeLeads.filter(l => isPaidChannel(l.channel) && (l.dbTier === 'first' || l.dbTier === 'second'))
-  const periodSpend = activeSpends.filter(s => isPaidChannel(s.channel)).reduce((a, b) => a + b.amount, 0)
+  const activeJourneys = useMemo(
+    () => journeys.filter(journey => inRange(journey.lead.date, range.activeStart, range.activeEnd)),
+    [journeys, range.activeEnd, range.activeStart],
+  )
+  const activeLeads = useMemo(() => activeJourneys.map(journey => journey.lead), [activeJourneys])
+  const activeSpends = useMemo(
+    () => spends.filter(s => inRange(s.date, range.activeStart, range.activeEnd)),
+    [range.activeEnd, range.activeStart, spends],
+  )
+  const paidValidLeads = useMemo(
+    () => activeLeads.filter(l => isPaidChannel(l.channel) && (l.dbTier === 'first' || l.dbTier === 'second')),
+    [activeLeads],
+  )
+  const periodSpend = useMemo(
+    () => activeSpends.filter(s => isPaidChannel(s.channel)).reduce((a, b) => a + b.amount, 0),
+    [activeSpends],
+  )
   const totalDB = activeLeads.length
   const avgCPL = paidValidLeads.length > 0 ? Math.round(periodSpend / paidValidLeads.length) : 0
 
-  const channelStats = CHANNEL_ROW_DEFINITIONS.map(definition => {
+  const channelStats = useMemo(() => CHANNEL_ROW_DEFINITIONS.map(definition => {
     const chLeads = activeLeads.filter(definition.matches)
     const db = chLeads.length
     const spend = definition.spendChannel
@@ -407,7 +421,7 @@ export default function DashboardPage() {
       .map(([label, counts]) => ({ label, ...counts }))
       .sort((a, b) => b.count - a.count)
     return { ...definition, db, spend, details }
-  }).filter(row => row.db > 0 || row.spend > 0)
+  }).filter(row => row.db > 0 || row.spend > 0), [activeLeads, activeSpends])
   const maxDB = Math.max(...channelStats.map(c => c.db), 1)
 
   const retargetOnly = activeJourneys.filter(journey => journey.stage === 'retarget').length
