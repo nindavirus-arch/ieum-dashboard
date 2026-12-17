@@ -3,7 +3,7 @@ import { startTransition, useEffect, useMemo, useState } from 'react'
 import { format, startOfMonth, endOfMonth, subDays, startOfYear, endOfYear } from 'date-fns'
 import { RefreshCw, Search, Pencil, Plus, X, Save, ChevronDown, History, Trash2 } from 'lucide-react'
 import clsx from 'clsx'
-import { createManualLead, fetchConsultingStatusEvents, fetchLeads, fetchMappings, invalidateDataCache, updateLeadAttribution, type ConsultingStatusEvent, type MappingRow } from '../lib/dataService'
+import { createManualLead, fetchConsultingStatusEvents, fetchLeads, fetchMappings, invalidateDataCache, syncManagementData, updateLeadAttribution, type ConsultingStatusEvent, type MappingRow } from '../lib/dataService'
 import type { Channel, DBTier, LeadRecord } from '../types'
 import { baseStage, buildLeadJourneys } from '../lib/leadMetrics'
 import DataUpdatedAt from '../components/DataUpdatedAt'
@@ -458,7 +458,10 @@ export default function DBManagePage() {
   async function load(force = false) {
     setLoading(true)
     try {
-      if (force) invalidateDataCache()
+      if (force) {
+        await syncManagementData(true).catch(() => false)
+        invalidateDataCache()
+      }
       const [l, m, events] = await Promise.all([fetchLeads(undefined, undefined, { includeRawMeta: true }), fetchMappings(), fetchConsultingStatusEvents()])
       startTransition(() => {
         setLeads(l)

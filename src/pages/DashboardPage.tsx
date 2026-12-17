@@ -2,7 +2,7 @@
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, startOfWeek, endOfWeek, parseISO, subDays, subWeeks, subMonths, subYears, eachDayOfInterval } from 'date-fns'
 import { Users, DollarSign, TrendingDown, CalendarDays, RefreshCw, ChevronDown, HelpCircle } from 'lucide-react'
-import { fetchLeads, fetchAdSpend, fetchKpiTargets, fetchDashboardContracts, fetchConsultingStatusEvents, invalidateDataCache, type ConsultingStatusEvent, type DashboardContractDaily, type KpiTarget } from '../lib/dataService'
+import { fetchLeads, fetchAdSpend, fetchKpiTargets, fetchDashboardContracts, fetchConsultingStatusEvents, invalidateDataCache, syncManagementData, type ConsultingStatusEvent, type DashboardContractDaily, type KpiTarget } from '../lib/dataService'
 import { useAutoDataRefresh } from '../lib/appRefresh'
 import type { LeadRecord, AdSpend, ViewMode } from '../types'
 import TimeSeriesChart from '../components/dashboard/TimeSeriesChart'
@@ -368,9 +368,11 @@ export default function DashboardPage() {
     }
   }
 
-  function refreshNow() {
+  async function refreshNow() {
+    setLoading(true)
+    await syncManagementData(true).catch(() => false)
     invalidateDataCache()
-    void load()
+    await load()
   }
 
   useEffect(() => { load() }, [])
@@ -867,7 +869,7 @@ export default function DashboardPage() {
           </div>
           <div className="flex items-center gap-2 self-start xl:self-auto">
             <DataUpdatedAt />
-            <button onClick={refreshNow} className="btn-secondary h-9 shrink-0 shadow-sm">
+            <button onClick={() => void refreshNow()} disabled={loading} className="btn-secondary h-9 shrink-0 shadow-sm">
               <RefreshCw size={13} className={clsx(loading && 'animate-spin')} /> 새로고침
             </button>
           </div>

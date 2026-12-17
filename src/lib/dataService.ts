@@ -217,15 +217,18 @@ function clearSheetCache() {
   clearPersistedSheetCache()
 }
 
-async function ensureManagementSynced() {
-  if (!MANAGEMENT_API_ENABLED || Date.now() - managementSyncedAt < MANAGEMENT_CACHE_TTL_MS) return false
-  if (managementSyncPromise) return managementSyncPromise
+async function ensureManagementSynced(forceFull = false) {
+  if (!MANAGEMENT_API_ENABLED || (!forceFull && Date.now() - managementSyncedAt < MANAGEMENT_CACHE_TTL_MS)) return false
+  if (managementSyncPromise) {
+    const changed = await managementSyncPromise
+    if (!forceFull) return changed
+  }
 
   managementSyncPromise = (async () => {
     let completed = false
     let changed = false
     for (let attempt = 0; attempt < 8 && !completed; attempt += 1) {
-      const response = await fetch('/api/management-sync', {
+      const response = await fetch(`/api/management-sync${forceFull ? '?full=1' : ''}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${getAuthToken()}` },
       })
@@ -257,8 +260,8 @@ async function ensureManagementSynced() {
   return managementSyncPromise
 }
 
-export async function syncManagementData() {
-  return ensureManagementSynced()
+export async function syncManagementData(forceFull = false) {
+  return ensureManagementSynced(forceFull)
 }
 
 async function getManagementRows(type: ManagementDataType): Promise<any[]> {
