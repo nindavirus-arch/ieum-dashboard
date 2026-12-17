@@ -191,7 +191,17 @@ async function listRecords(endpoint, options = {}) {
 
 async function listSyncStates() {
   await ensureSchema()
-  return getDb()`SELECT * FROM management_sync_state_prod ORDER BY endpoint`
+  return getDb()`
+    SELECT
+      state.*,
+      COALESCE((
+        SELECT max(records.synced_at)
+        FROM management_api_records_prod records
+        WHERE records.endpoint = state.endpoint
+      ), state.last_success_at) AS data_revision
+    FROM management_sync_state_prod state
+    ORDER BY state.endpoint
+  `
 }
 
 async function readSalesReportRows(from, to) {

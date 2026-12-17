@@ -31,7 +31,7 @@ const MANAGEMENT_CACHE_TTL_MS = 60_000
 const MANAGEMENT_SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60_000
 const MANAGEMENT_SNAPSHOT_DB = 'ieum-management-cache-v1'
 const MANAGEMENT_SNAPSHOT_STORE = 'snapshots'
-const MANAGEMENT_DERIVED_SNAPSHOT_VERSION = 3
+const MANAGEMENT_DERIVED_SNAPSHOT_VERSION = 4
 const MANAGEMENT_RAW_SNAPSHOT_VERSION = 2
 const managementCache = new Map<ManagementDataType, { expires: number; data?: any[]; promise?: Promise<any[]> }>()
 let managementSyncPromise: Promise<boolean> | null = null
@@ -119,7 +119,7 @@ async function readManagementSnapshot(type: ManagementSnapshotKey): Promise<Pers
 
 function revisionFromSyncStates(states: any[]) {
   return states
-    .map(state => `${String(state?.endpoint || '')}:${String(state?.last_source_updated_at || '')}`)
+    .map(state => `${String(state?.endpoint || '')}:${String(state?.data_revision || state?.last_source_updated_at || '')}`)
     .filter(value => !value.startsWith(':'))
     .sort()
     .join('|')
