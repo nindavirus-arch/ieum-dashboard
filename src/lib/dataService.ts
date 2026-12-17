@@ -31,12 +31,13 @@ const MANAGEMENT_CACHE_TTL_MS = 60_000
 const MANAGEMENT_SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60_000
 const MANAGEMENT_SNAPSHOT_DB = 'ieum-management-cache-v1'
 const MANAGEMENT_SNAPSHOT_STORE = 'snapshots'
-const MANAGEMENT_DERIVED_SNAPSHOT_VERSION = 2
+const MANAGEMENT_DERIVED_SNAPSHOT_VERSION = 3
 const MANAGEMENT_RAW_SNAPSHOT_VERSION = 2
 const managementCache = new Map<ManagementDataType, { expires: number; data?: any[]; promise?: Promise<any[]> }>()
 let managementSyncPromise: Promise<boolean> | null = null
 let managementSyncedAt = 0
 let managementSnapshotDbPromise: Promise<IDBDatabase | null> | null = null
+let managementRevisionCache: { expires: number; value?: string; promise?: Promise<string> } | null = null
 let computedLeads: LeadRecord[] | null = null
 let computedLeadsPromise: Promise<LeadRecord[]> | null = null
 let computedRichLeads: LeadRecord[] | null = null
@@ -116,10 +117,49 @@ async function readManagementSnapshot(type: ManagementSnapshotKey): Promise<Pers
   }
 }
 
+function revisionFromSyncStates(states: any[]) {
+  return states
+    .map(state => `${String(state?.endpoint || '')}:${String(state?.last_source_updated_at || '')}`)
+    .filter(value => !value.startsWith(':'))
+    .sort()
+    .join('|')
+}
+
+async function fetchManagementRevision() {
+  const now = Date.now()
+  if (managementRevisionCache?.value && managementRevisionCache.expires > now) return managementRevisionCache.value
+  if (managementRevisionCache?.promise) return managementRevisionCache.promise
+
+  const promise = (async () => {
+    const response = await fetch('/api/management-data?type=sync-status', {
+      headers: { Authorization: `Bearer ${getAuthToken()}` },
+    })
+    const body = await response.json().catch(() => null)
+    if (response.status === 401) requestAuthRecheck()
+    if (!response.ok || !body?.success || !Array.isArray(body?.data)) {
+      throw new Error(body?.message || body?.error || `management revision ${response.status}`)
+    }
+    return revisionFromSyncStates(body.data)
+  })()
+
+  managementRevisionCache = { expires: now + MANAGEMENT_CACHE_TTL_MS, promise }
+  try {
+    const value = await promise
+    managementRevisionCache = { expires: Date.now() + MANAGEMENT_CACHE_TTL_MS, value }
+    return value
+  } catch (error) {
+    managementRevisionCache = null
+    throw error
+  }
+}
+
 async function writeManagementSnapshot(type: ManagementSnapshotKey, data: any[], cursor = '') {
   try {
     const db = await openManagementSnapshotDb()
     if (!db) return
+    const snapshotCursor = isDerivedManagementSnapshot(type)
+      ? cursor || await fetchManagementRevision().catch(() => '')
+      : cursor
     await new Promise<void>(resolve => {
       const transaction = db.transaction(MANAGEMENT_SNAPSHOT_STORE, 'readwrite')
       transaction.objectStore(MANAGEMENT_SNAPSHOT_STORE).put({
@@ -127,7 +167,7 @@ async function writeManagementSnapshot(type: ManagementSnapshotKey, data: any[],
         savedAt: Date.now(),
         data,
         schemaVersion: isDerivedManagementSnapshot(type) ? MANAGEMENT_DERIVED_SNAPSHOT_VERSION : MANAGEMENT_RAW_SNAPSHOT_VERSION,
-        cursor: isDerivedManagementSnapshot(type) ? undefined : cursor,
+        cursor: snapshotCursor,
       } satisfies PersistedManagementSnapshot)
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => resolve()
@@ -140,6 +180,8 @@ async function readDerivedSnapshot<T>(type: ManagementSnapshotKey): Promise<T[] 
   if (Date.now() - managementSyncedAt <= 5_000) return null
   const snapshot = await readManagementSnapshot(type)
   if (!snapshot?.data.length) return null
+  const revision = await fetchManagementRevision().catch(() => '')
+  if (revision && snapshot.cursor !== revision) return null
   void ensureManagementSynced().catch(error => {
     console.warn(`[management API sync deferred] ${type}:`, error)
   })
@@ -202,6 +244,7 @@ async function ensureManagementSynced() {
     if (!completed) throw new Error('management sync is busy')
     managementSyncedAt = Date.now()
     managementCache.clear()
+    managementRevisionCache = null
     if (changed) {
       clearComputedDataCache()
       notifyDataUpdated()
