@@ -17,6 +17,8 @@ export interface LeadJourney {
 const PAID_CHANNELS = new Set(['naver', 'google', 'meta', 'youtube', 'viral', 'danggeun', 'kakao_search', 'kakao_moment', 'chatgpt'])
 const EXTERNAL_CHANNELS = new Set(['tu_albarich', 'tu_youtube', 'tu_danggeun', 'hugreen_danggeun', 'hugreen_mail', 'ezpz'])
 const EXCLUDED_STATUSES = new Set(['invalid', 'test', 'duplicate', 'deleted'])
+const journeyCache = new WeakMap<LeadRecord[], LeadJourney[]>()
+const finalLeadCache = new WeakMap<LeadRecord[], LeadRecord[]>()
 
 export function baseStage(tier: DBTier): FinalStage {
   if (tier === 'second' || tier === 'second_reentry') return 'second'
@@ -40,6 +42,9 @@ export function isActiveLead(lead: LeadRecord) {
 }
 
 export function buildLeadJourneys(leads: LeadRecord[]): LeadJourney[] {
+  const cached = journeyCache.get(leads)
+  if (cached) return cached
+
   const grouped = new Map<string, LeadRecord[]>()
 
   leads.filter(isActiveLead).forEach((lead, index) => {
@@ -49,7 +54,7 @@ export function buildLeadJourneys(leads: LeadRecord[]): LeadJourney[] {
     grouped.set(key, rows)
   })
 
-  return Array.from(grouped.values()).map((rows) => {
+  const journeys: LeadJourney[] = Array.from(grouped.values()).map((rows) => {
     const sorted = [...rows].sort((a, b) => sortValue(a).localeCompare(sortValue(b)))
     const hadRetarget = sorted.some(row => baseStage(row.dbTier) === 'retarget')
     const hadFirst = sorted.some(row => baseStage(row.dbTier) === 'first')
@@ -74,10 +79,18 @@ export function buildLeadJourneys(leads: LeadRecord[]): LeadJourney[] {
       secondType: stage === 'second' ? (firstBeforeFinalSecond ? 'estimate_to_consult' : 'direct_consult') : null,
     }
   })
+
+  journeyCache.set(leads, journeys)
+  return journeys
 }
 
 export function finalLeads(leads: LeadRecord[]) {
-  return buildLeadJourneys(leads).map(journey => journey.lead)
+  const cached = finalLeadCache.get(leads)
+  if (cached) return cached
+
+  const result = buildLeadJourneys(leads).map(journey => journey.lead)
+  finalLeadCache.set(leads, result)
+  return result
 }
 
 function normalizedText(lead: LeadRecord) {

@@ -12,6 +12,14 @@ export const VISIT_PATH_LABELS: Record<VisitPath, string> = {
   unknown: '이전 경로 확인 불가',
 }
 
+type PathHistory = {
+  hasEstimate: boolean
+  hasConsultation: boolean
+}
+
+const milestoneCache = new WeakMap<ConsultingStatusEvent[], VisitMilestone[]>()
+const latestVisitCache = new WeakMap<VisitMilestone[], Map<string, VisitMilestone>>()
+
 function normalizeStatus(value: string) {
   return String(value || '').toLowerCase().replace(/[^0-9a-z가-힣]/g, '')
 }
@@ -36,6 +44,9 @@ function isConsultation(status: string) {
 }
 
 export function buildVisitMilestones(events: ConsultingStatusEvent[]): VisitMilestone[] {
+  const cached = milestoneCache.get(events)
+  if (cached) return cached
+
   const seen = new Set<string>()
   const ordered = events
     .filter(event => {
@@ -46,30 +57,50 @@ export function buildVisitMilestones(events: ConsultingStatusEvent[]): VisitMile
     })
     .sort((a, b) => eventTime(a) - eventTime(b) || a.sequence - b.sequence)
 
-  return ordered.filter(event => isVisit(event.status)).map(visit => {
-    const prior = ordered.filter(candidate => {
-      if (candidate === visit || eventTime(candidate) > eventTime(visit)) return false
-      if (eventTime(candidate) === eventTime(visit) && candidate.sequence >= visit.sequence) return false
-      return visit.consultingNumber
-        ? candidate.consultingNumber === visit.consultingNumber
-        : candidate.phone === visit.phone
-    })
-    const sameConsultingHasPath = prior.some(candidate => isConsultation(candidate.status) || isEstimate(candidate.status))
-    const phonePrior = sameConsultingHasPath ? prior : ordered.filter(candidate =>
-      candidate.phone === visit.phone &&
-      (eventTime(candidate) < eventTime(visit) || (eventTime(candidate) === eventTime(visit) && candidate.sequence < visit.sequence))
-    )
-    // 견적확인 이력이 있으면 알림톡의 무료방문상담 경로를 우선한다.
-    const path: VisitPath = phonePrior.some(candidate => isEstimate(candidate.status))
-      ? 'after_estimate'
-      : phonePrior.some(candidate => isConsultation(candidate.status))
-        ? 'after_consultation'
-        : 'unknown'
-    return { ...visit, path }
+  const consultingHistory = new Map<string, PathHistory>()
+  const phoneHistory = new Map<string, PathHistory>()
+  const milestones: VisitMilestone[] = []
+
+  ordered.forEach(event => {
+    const consulting = event.consultingNumber ? consultingHistory.get(event.consultingNumber) : undefined
+    const phone = phoneHistory.get(event.phone)
+
+    if (isVisit(event.status)) {
+      const history = consulting && (consulting.hasEstimate || consulting.hasConsultation) ? consulting : phone
+      // 견적확인 이력이 있으면 알림톡의 무료방문상담 경로를 우선한다.
+      const path: VisitPath = history?.hasEstimate
+        ? 'after_estimate'
+        : history?.hasConsultation
+          ? 'after_consultation'
+          : 'unknown'
+      milestones.push({ ...event, path })
+    }
+
+    const estimate = isEstimate(event.status)
+    const consultation = isConsultation(event.status)
+    if (!estimate && !consultation) return
+
+    if (event.consultingNumber) {
+      const history = consulting || { hasEstimate: false, hasConsultation: false }
+      history.hasEstimate ||= estimate
+      history.hasConsultation ||= consultation
+      consultingHistory.set(event.consultingNumber, history)
+    }
+
+    const history = phone || { hasEstimate: false, hasConsultation: false }
+    history.hasEstimate ||= estimate
+    history.hasConsultation ||= consultation
+    phoneHistory.set(event.phone, history)
   })
+
+  milestoneCache.set(events, milestones)
+  return milestones
 }
 
 export function latestVisitByPhone(milestones: VisitMilestone[]) {
+  const cached = latestVisitCache.get(milestones)
+  if (cached) return cached
+
   const map = new Map<string, VisitMilestone>()
   milestones.forEach(milestone => {
     const current = map.get(milestone.phone)
@@ -77,5 +108,6 @@ export function latestVisitByPhone(milestones: VisitMilestone[]) {
       map.set(milestone.phone, milestone)
     }
   })
+  latestVisitCache.set(milestones, map)
   return map
 }
